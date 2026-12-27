@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jovian-metal"
+version = "0.2.1"
+description = "Mask-aware astronomical shift-and-stack on Apple Metal and NumPy"
+requires-python = ">=3.11"
+dependencies = ["numpy>=2", "pyobjc-framework-Metal>=11,<14; sys_platform == 'darwin'"]
+readme = "README.md"
+
+[tool.setuptools.package-data]
+jovian_metal = ["*.metal"]
