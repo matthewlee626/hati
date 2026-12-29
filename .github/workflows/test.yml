@@ -13,5 +13,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
-      - run: python -m pip install . pytest scipy
+      - run: python -m pip install ".[fits]" pytest
       - run: python -m pytest -q -rs
+      - run: python recovery.py
+      - run: jovian-metal --help

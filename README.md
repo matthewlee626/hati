@@ -1,65 +1,71 @@
 # jovian-metal
 
-Search a background-subtracted image cube for a moving point source. Supply trial trajectories in pixels. The package handles sampling, masking, smoothing and stacking. Any path described by one offset per frame works, including curved paths predicted by an orbit model.
+**Find faint moving objects in archival images with Python and Apple Metal.** Stack along a known orbit, try a grid of velocities, or follow a different sky position in every exposure. The same code runs on a CPU with NumPy.
 
-Install from the repository root with `python -m pip install .`. Python 3.11+ and NumPy are required. On macOS pip also installs PyObjC. The default backend uses Metal when available and NumPy otherwise. Set `backend="metal"` to require a GPU or `backend="cpu"` to force NumPy.
+![One simulated exposure, a fixed-sky stack and the source recovered at the best trial motion](recovery.png)
 
-## Recover a moving source
+*16 simulated exposures, 169 trial paths.* The search recovers the planted source moving 24 pixels right and 12 pixels up. The tick marks show the true position in the first frame and the midpoint position in both stacks. All three views use the same smoothing and display limits.
 
-```python
-import numpy as np
-from jovian_metal import MetalStack
+## Install and try it
 
-rng = np.random.default_rng(564)
-y, x = np.mgrid[-24:25, -24:25]
-motion = np.linspace([-12., 6.], [12., -6.], 16)
-cube = rng.normal(size=(16, 49, 49))
-for frame, (dx, dy) in zip(cube, motion):
-    frame += 2 * np.exp(-((x - dx)**2 + (y - dy)**2) / 2)
-
-trials = np.stack([np.zeros_like(motion), motion, -motion])
-engine = MetalStack(cube, variance=1., batch=2)
-peaks = engine.peaks(trials, border=6)
-scores = engine.statistics(trials).snr
-assert np.unravel_index(np.nanargmax(scores), scores.shape) == (1, 24, 24)
-print(engine.backend, peaks, scores[:, 24, 24])
-```
-
-The cube has shape `(frames, height, width)`. Shifts have shape `(trials, frames, 2)`. Each pair `(dx, dy)` reads the detector at `(x + dx, y + dy)`. Positive x points right and positive y points down.
-
-## Search speed on an Apple M1 Pro
-
-One motion specifies how to align all frames. A single call to `peaks()` tests each motion across the image and returns its strongest supported position. For example, the CCD run below evaluated 126 motions across 2,361,344 output pixels each in 0.530 seconds with bilinear interpolation.
-
-| Prepared input (frames × height × width) | Motions | Batch | Bilinear motions/s | Nearest motions/s |
-| --- | ---: | ---: | ---: | ---: |
-| CFHT CCD 20 (60 × 2306 × 1024) | 126 | 6 | 238 | 364 |
-| CFHT July cutout (16 × 81 × 81) | 8,192 | 128 | 19,582 | 25,717 |
-
-These are medians of five timed calls after one warm-up on a 16 GB M1 Pro. Timings include sampling, stacking, Gaussian smoothing and peak selection. They exclude image preparation, engine initialization, trajectory generation, variance propagation and candidate vetting. Both cases use equal frame weights and linear test motions at evenly spaced times. The peak search excludes a border of 120 pixels on the CCD and 12 on the cutout. The full maps are computed before applying the border.
-
-Run the same workloads on deterministic synthetic noise with a Metal GPU. The original images are separate from this package. To time your own prepared cube with the corresponding shape, append `--cube path.npy` or `--cube path.npz` (key `cube`).
+From this checkout with Python 3.11 or later, run
 
 ```sh
-python benchmark.py cutout
-python benchmark.py ccd
+python -m pip install '.[fits]'
+python recovery.py
 ```
 
-## What the numbers mean
+The [demo](recovery.py) needs no telescope files. On a Mac with Metal it prints
 
-- `stack(trials)` returns owned float32 maps. For each trial it sums weighted samples, smooths the sum and divides by the identically filtered valid weights. The map is this mean times `sum(w) / sqrt(sum(w**2))`. A constant field of ones in 16 equally weighted frames gives 4 everywhere with sufficient coverage. Rejected pixels are zero. **This response is unsuitable as a significance estimate.**
-- `peaks(trials, border=0)` returns the largest supported response and its y and x coordinates per trial. It ignores the specified image border. Exact ties select the first pixel in row-major order. Missing peaks give `(NaN, -1, -1)`. Untiled Metal runs reduce candidate pixels on the GPU and finish the comparison on the CPU.
-- `statistics(trials)` returns `mean`, `variance`, `coverage` and a derived `snr` equal to the mean divided by its standard deviation. Rejected estimates are NaN. Supply input noise variance in squared image units, broadcastable to the cube, or the model assumes unit variance. For per-frame values use shape `(frames, 1, 1)`. Variances do not set the weights.
-- Variance propagation uses the selected backend. Metal accumulates each sample’s variance and its covariance with horizontal, vertical and diagonal neighbors. Two Gaussian passes combine them and divide by squared support. This accounts for detector pixels reused during interpolation. The CPU reference combines each pixel’s coefficients before squaring. Preexisting pixel correlations, background errors and the number of searched trials are outside this noise model. A peak SNR alone gives no search-wide false-alarm probability.
+```text
+metal | 169 paths | x=24, y=24
+Displacement in pixels [ 24. -12.]
+```
 
-## Controls and limits
+Use `python -m pip install .` for arrays alone. The default backend chooses Metal when available and otherwise runs on the CPU. Use `backend="metal"` to require the GPU or `backend="cpu"` to force NumPy.
 
-`mask=True` excludes a pixel. Masks broadcast to the cube and combine with NumPy masked arrays, nonfinite data and invalid or nonpositive variance. Missing interpolation taps contribute zero signal and zero weight. Coverage is the fraction of valid interpolation support across frames **before** smoothing, independent of frame weights. It must be positive and at least `min_coverage` (default 0.65).
+## Stack archival FITS images
 
-**Change in 0.2** — interpolation defaults to `"bilinear"` with or without weights. To reproduce the old unweighted integer sampling, pass `interpolation="nearest"` (ties to even). Boundary normalization and partial coverage have changed. Use `sigma=1.05` for the default Gaussian or zero to disable it. Sigma is in pixels and ranges from 0 to 16. Positive per-frame weights are rescaled by their maximum. Weight ratios above 10¹⁵ are rejected.
+Start with calibrated exposures of the same field, on comparable flux scales, with a celestial WCS and exposure times. For example, suppose an object moves at 8.5 arcseconds per hour at position angle 292° east of north. Supply the predicted ICRS center in degrees halfway between the earliest and latest exposure midpoints.
 
-With Metal, `statistics()` lazily allocates 16 extra bytes per output pixel in the active batch for covariance, plus a float32 cube for spatially varying input variance. Unit, scalar and per-frame noise avoid this cube. Extreme scales are converted back to the original units during the float64 output copy. Use `backend="cpu"` if the combined range of weights and variances exceeds Metal precision.
+```sh
+jovian-metal frames/*.fits --center 148.0171 14.3716 --size 257 \
+  --motion 8.5 292 --subtract-static -o tracked.fits
+```
 
-Keep input arrays unchanged while using the engine. Results remain valid across calls. Metal uses float32 and accepts up to 4,096 frames per trajectory. Trials split automatically into batches. For large cubes, use `tile_size=512` to limit device storage to a tile plus the shift and filter margins. Tile size does not limit the size of the returned maps. Stream full maps with `for maps in engine.iter_batches(trials, prefetch=True): ...` to overlap the next batch with consumer work. Set `stats=True` to stream statistics instead.
+The command reads the cutouts, aligns the sky using each detector's WCS and removes a median background per frame. The optional `--subtract-static` removes the temporal median to suppress stars. Omit it for slow targets or fewer than three exposures. The output includes a WCS and a `TRACK` table with UTC midpoints and applied pixel offsets.
 
-Run `python -m pip install pytest scipy` and `python -m pytest -q` from the repository root for the independent SciPy comparison, noise and injection tests. GPU cases skip without an available device.
+For an exact ephemeris, replace `--motion 8.5 292` with `--ephemeris positions.csv`. Supply one headerless row of `RA_deg,Dec_deg` per image **in input order**, evaluated at each exposure midpoint. Use `--hdu SCI` or an extension number for multi-image files. See [working with archives](REFERENCE.md#working-with-archives) for assumptions and checks.
+
+## Work with arrays
+
+For a known path, give one `(dx, dy)` pair per frame or a velocity and the exposure times. The result is a two-dimensional weighted mean in image units. Unsupported pixels are NaN.
+
+```python
+from jovian_metal import shift_and_stack
+
+# cube has shape (4, height, width). Times are hours, velocity is pixels/hour.
+times = [0, 0.05, 0.13, 0.21]
+image = shift_and_stack(cube, velocity=(12, -3), times=times)
+```
+
+For a search, start with a registered, background-subtracted cube. Supply the velocities you want to test. Positive x increases the column index and positive y increases the row index.
+
+```python
+from jovian_metal import search, velocity_grid
+
+grid = velocity_grid(range(-20, 21), range(-10, 11))
+best = search(cube, grid, times=times, border=6)
+print(best.backend, best.velocity, best.xy)
+image = best.image
+```
+
+The search retains each trial's peak and the winning image. It smooths by 1.05 pixels by default. Set `sigma=0` to disable smoothing. A peak is a candidate for inspection. Compare the two halves of the sequence, a fixed stack and a reversed path before interpreting it.
+
+## Performance
+
+An M1 Pro with 16 GB of memory searched 256 paths through 16 synthetic 81 × 81 frames in **8.45 ms on Metal** and **3.01 s with this package's NumPy reference**. All 256 peak locations matched. These timings apply to the prepared cube and this particular CPU algorithm.
+
+Run `python compare.py` for the same workload. It reports the median of five calls to `peaks()` after one warm-up, using bilinear sampling, a batch of 32 and a 12-pixel border. It includes smoothing and peak selection. FITS reading, registration, engine setup and variance estimation are outside the timer.
+
+[API and numerical limits](REFERENCE.md) · [Larger GPU benchmarks](benchmark.py) · [CPU and Metal tests](test_stack.py)

@@ -7,6 +7,19 @@ from typing import NamedTuple
 import numpy as np
 
 from ._math import cpu_stack, gaussian, noise_variance
+from .motion import SearchResult, linear_offsets, search, shift_and_stack, velocity_grid
+
+__all__ = [
+    "MetalStack",
+    "Peaks",
+    "SearchResult",
+    "StackStats",
+    "linear_offsets",
+    "metal_available",
+    "search",
+    "shift_and_stack",
+    "velocity_grid",
+]
 
 
 class Peaks(NamedTuple):
@@ -203,7 +216,8 @@ class MetalStack:
             return result
         return np.empty(shape, "f4") if self._device else np.full(shape, missing, "f4")
 
-    def _run(self, trials, stats, result, missing=0.0):
+    def _run(self, trials, stats, result, missing=0.0, *, mean=False):
+        scale = 1.0 if mean else self._scale
         for region, crop, dest in self._regions(trials):
             if self._tile is None:
                 data, valid, v = self._data, self._valid, self._variance
@@ -240,9 +254,9 @@ class MetalStack:
                         )
                     result.coverage[dest] = coverage[crop]
                 else:
-                    result[dest] = gpu.run(
-                        trials, self._scale, self._threshold, missing
-                    )[crop]
+                    result[dest] = gpu.run(trials, scale, self._threshold, missing)[
+                        crop
+                    ]
                 continue
             raw, gain, coverage = cpu_stack(
                 data, valid, self._weights, trials, self._kernel
@@ -264,7 +278,7 @@ class MetalStack:
                 )
             else:
                 np.divide(raw, gain, out=result[dest], where=ok)
-                result[dest] *= self._scale
+                result[dest] *= scale
         return result
 
     def _batch(self, trials, stats):
@@ -297,6 +311,16 @@ class MetalStack:
             with self._lock:
                 self._run(trials[part], stats, dst)
         return out
+
+    def coadd(self, offsets):
+        """Weighted mean image for one (frames, 2) path, NaN where unsupported.
+
+        Keeps the engine's smoothing setting. Set sigma=0 for an unsmoothed image.
+        """
+        trials = self._trials(np.asanyarray(offsets)[None])
+        with self._lock:
+            out = self._allocate(1, False, np.nan)
+            return self._run(trials, False, out, np.nan, mean=True)[0]
 
     def stack(self, shifts):
         """Owned float32 response maps. Below-threshold pixels are zero."""

@@ -10,3 +10,10 @@ dist/
 *.npy
 *.npz
 *.fits
+.env
+.env.*
+*.fits.fz
+*.fit
+*.fts
+*.fits.gz
+.ipynb_checkpoints/

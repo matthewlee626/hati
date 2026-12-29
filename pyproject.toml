@@ -4,11 +4,22 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "jovian-metal"
-version = "0.2.1"
-description = "Mask-aware astronomical shift-and-stack on Apple Metal and NumPy"
+version = "0.3.0"
+description = "Astronomical shift-and-stack for NumPy and archival FITS images on Apple Metal or CPU"
 requires-python = ">=3.11"
 dependencies = ["numpy>=2", "pyobjc-framework-Metal>=11,<14; sys_platform == 'darwin'"]
 readme = "README.md"
+
+keywords = ["astronomy", "shift-and-stack", "metal", "fits", "moving-objects"]
+
+[project.optional-dependencies]
+fits = ["astropy>=6", "scipy>=1.12"]
+
+[project.scripts]
+jovian-metal = "jovian_metal.cli:main"
+
+[project.urls]
+Repository = "https://github.com/matthewlee626/jovian-metal"
 
 [tool.setuptools.package-data]
 jovian_metal = ["*.metal"]
