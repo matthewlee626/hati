@@ -1,71 +1,77 @@
 # jovian-metal
 
-**Find faint moving objects in archival images with Python and Apple Metal.** Stack along a known orbit, try a grid of velocities, or follow a different sky position in every exposure. The same code runs on a CPU with NumPy.
+**jovian-metal** is a Python package for GPU-accelerated shift-and-stack on Macs. It uses Apple Metal to align and combine exposures along a moving object’s path, making faint sources easier to see.
 
-![One simulated exposure, a fixed-sky stack and the source recovered at the best trial motion](recovery.png)
+![A faint simulated source in one exposure, a blurred fixed-sky stack, and a sharp point in the motion-aligned stack](recovery.png)
 
-*16 simulated exposures, 169 trial paths.* The search recovers the planted source moving 24 pixels right and 12 pixels up. The tick marks show the true position in the first frame and the midpoint position in both stacks. All three views use the same smoothing and display limits.
+*The demo tests 169 paths across 16 simulated exposures and recovers the source moving 24 pixels right and 12 pixels up.*
 
-## Install and try it
+## Try it on your Mac
 
-From this checkout with Python 3.11 or later, run
+You’ll need Git and Python 3.11 or later. The [demo](recovery.py) generates its own images.
 
 ```sh
+git clone https://github.com/matthewlee626/jovian-metal.git
+cd jovian-metal
+python3 -m venv .venv
+source .venv/bin/activate
 python -m pip install '.[fits]'
 python recovery.py
 ```
 
-The [demo](recovery.py) needs no telescope files. On a Mac with Metal it prints
+The demo prints the backend, the peak pixel and the motion across the sequence.
 
 ```text
 metal | 169 paths | x=24, y=24
 Displacement in pixels [ 24. -12.]
 ```
 
-Use `python -m pip install .` for arrays alone. The default backend chooses Metal when available and otherwise runs on the CPU. Use `backend="metal"` to require the GPU or `backend="cpu"` to force NumPy.
+For NumPy arrays alone, install with `python -m pip install .` to skip the FITS dependencies.
+
+## Search for motion in Python
+
+Run this from the repository root to reproduce the demo. The example treats the sequence as one hour long, so each trial velocity is in pixels per hour.
+
+```python
+import numpy as np
+from jovian_metal import search, shift_and_stack, velocity_grid
+from recovery import simulate
+
+cube = simulate()
+hours = np.linspace(0, 1, len(cube))
+rates = range(-36, 37, 6)
+best = search(cube, velocity_grid(rates, rates), times=hours, border=6)
+print(best.backend, best.velocity, best.xy)
+
+# Once you know the motion, stack directly without smoothing.
+image = shift_and_stack(cube, velocity=best.velocity, times=hours)
+```
+
+For your own data, replace `simulate()` with a registered, background-subtracted array of shape `(frames, height, width)`. Use the actual exposure midpoints, even if they’re unevenly spaced. Positive x follows increasing column numbers and positive y follows increasing row numbers.
+
+Both functions use Metal when available and fall back to NumPy on the CPU. To choose explicitly, pass `backend="metal"` or `backend="cpu"`.
 
 ## Stack archival FITS images
 
-Start with calibrated exposures of the same field, on comparable flux scales, with a celestial WCS and exposure times. For example, suppose an object moves at 8.5 arcseconds per hour at position angle 292° east of north. Supply the predicted ICRS center in degrees halfway between the earliest and latest exposure midpoints.
+Use calibrated exposures of the same field with comparable flux scales, celestial coordinates (WCS) and exposure times in the headers.
 
 ```sh
 jovian-metal frames/*.fits --center 148.0171 14.3716 --size 257 \
-  --motion 8.5 292 --subtract-static -o tracked.fits
+  --motion 8.5 292 -o tracked.fits
 ```
 
-The command reads the cutouts, aligns the sky using each detector's WCS and removes a median background per frame. The optional `--subtract-static` removes the temporal median to suppress stars. Omit it for slow targets or fewer than three exposures. The output includes a WCS and a `TRACK` table with UTC midpoints and applied pixel offsets.
+- `--center` gives the predicted right ascension and declination in ICRS degrees halfway between the earliest and latest exposure midpoints.
+- `--motion` gives the speed in arcseconds per hour and position angle in degrees east of north.
+- `--size 257` selects a 257 × 257 pixel cutout.
 
-For an exact ephemeris, replace `--motion 8.5 292` with `--ephemeris positions.csv`. Supply one headerless row of `RA_deg,Dec_deg` per image **in input order**, evaluated at each exposure midpoint. Use `--hdu SCI` or an extension number for multi-image files. See [working with archives](REFERENCE.md#working-with-archives) for assumptions and checks.
+`tracked.fits` contains the aligned, background-subtracted stack and a `TRACK` table of UTC midpoints and pixel offsets.
 
-## Work with arrays
+For a curved path, replace `--motion 8.5 292` with `--ephemeris positions.csv`. Supply one headerless RA, Dec pair in degrees per exposure, in input order. See the [FITS guide](REFERENCE.md) for multiple image extensions, star subtraction and coordinate checks.
 
-For a known path, give one `(dx, dy)` pair per frame or a velocity and the exposure times. The result is a two-dimensional weighted mean in image units. Unsupported pixels are NaN.
-
-```python
-from jovian_metal import shift_and_stack
-
-# cube has shape (4, height, width). Times are hours, velocity is pixels/hour.
-times = [0, 0.05, 0.13, 0.21]
-image = shift_and_stack(cube, velocity=(12, -3), times=times)
-```
-
-For a search, start with a registered, background-subtracted cube. Supply the velocities you want to test. Positive x increases the column index and positive y increases the row index.
-
-```python
-from jovian_metal import search, velocity_grid
-
-grid = velocity_grid(range(-20, 21), range(-10, 11))
-best = search(cube, grid, times=times, border=6)
-print(best.backend, best.velocity, best.xy)
-image = best.image
-```
-
-The search retains each trial's peak and the winning image. It smooths by 1.05 pixels by default. Set `sigma=0` to disable smoothing. A peak is a candidate for inspection. Compare the two halves of the sequence, a fixed stack and a reversed path before interpreting it.
+**Check a candidate** by stacking each half of the sequence separately. Look for a peak at the predicted position in both halves and a weaker signal when you reverse the motion. [How to interpret the scores](REFERENCE.md#what-the-numbers-mean)
 
 ## Performance
 
-An M1 Pro with 16 GB of memory searched 256 paths through 16 synthetic 81 × 81 frames in **8.45 ms on Metal** and **3.01 s with this package's NumPy reference**. All 256 peak locations matched. These timings apply to the prepared cube and this particular CPU algorithm.
+On a 16 GB M1 Pro, the [benchmark](compare.py) searched 256 paths through 16 synthetic 81 × 81 images. **Metal took 8.45 ms** and the NumPy reference took 3.01 s. Both found the same peak pixel for every path.
 
-Run `python compare.py` for the same workload. It reports the median of five calls to `peaks()` after one warm-up, using bilinear sampling, a batch of 32 and a 12-pixel border. It includes smoothing and peak selection. FITS reading, registration, engine setup and variance estimation are outside the timer.
-
-[API and numerical limits](REFERENCE.md) · [Larger GPU benchmarks](benchmark.py) · [CPU and Metal tests](test_stack.py)
+Run `python compare.py` to repeat the comparison. Times are medians of five runs after warm-up and cover stacking, smoothing and peak selection on prepared images. File loading, registration and GPU setup are excluded.
