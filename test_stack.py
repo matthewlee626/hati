@@ -322,3 +322,58 @@ def test_scaled_variance(backend, variance):
     np.testing.assert_allclose(
         np.concatenate([b.variance for b in blocks]), variance / 4, rtol=1e-6, atol=0
     )
+
+
+@pytest.mark.parametrize("mode", ["nearest", "bilinear"])
+@pytest.mark.parametrize("sigma", [0, 1.05, 1.8])
+def test_peak_inset_reuses_buffers(backend, mode, sigma):
+    # Odd shapes, a fractional track, and a source immediately outside the
+    # search area exercise the interpolation and smoothing halos.
+    rng = np.random.default_rng(63)
+    cube = rng.normal(size=(5, 49, 57)).astype("f4")
+    cube[:, 14, 20] += 200
+    cube[0, 16, 20] = np.nan
+    shifts = rng.uniform(-2, 2, size=(5, 5, 2))
+    shifts[0] = 0
+    engine = MetalStack(cube, sigma=sigma, interpolation=mode, backend=backend, batch=3)
+    maps = engine.stack(shifts)
+    for border in [15, 24, 9, 0]:
+        peaks = engine.peaks(shifts, border=border)
+        inner = maps[:, border : 49 - border, border : 57 - border]
+        y, x = np.unravel_index(inner.reshape(5, -1).argmax(axis=1), inner.shape[1:])
+        np.testing.assert_array_equal(peaks.x, x + border)
+        np.testing.assert_array_equal(peaks.y, y + border)
+        np.testing.assert_array_equal(peaks.value, inner.max(axis=(1, 2)))
+    np.testing.assert_array_equal(engine.stack(shifts), maps)
+
+
+@pytest.mark.parametrize("sigma", [0, 1.05, 2.25])
+def test_paired_columns_at_vertical_limit(backend, sigma):
+    rng = np.random.default_rng(47)
+    cube = rng.normal(size=(7, 99, 111)).astype("f4")
+    shifts = rng.uniform(-4, 4, (10, len(cube), 2))
+    # Cross both horizontal edges. Exercise full and partial blocks as
+    # well as a trial requiring the general kernel after the fast one.
+    shifts[:, :, 0] *= 14
+    shifts[0, :, 0] = -35.75
+    shifts[1, :, 0] = 34.5
+    shifts[3:6, :, 1] = -24
+    shifts[6, :, 1] = 31
+    shifts[7, :, 0] = 10000
+    engine = MetalStack(
+        cube,
+        backend=backend,
+        weights=np.arange(1, 8),
+        min_coverage=0.5,
+        batch=3,
+        sigma=sigma,
+    )
+    for border in [36, 37, 45]:
+        peaks = engine.peaks(shifts, border=border)
+        full = engine.stack(shifts)[:, border:-border, border:-border]
+        for i, field in enumerate(full):
+            if field.max() > 0:
+                y, x = np.unravel_index(field.argmax(), field.shape)
+                assert (peaks.y[i], peaks.x[i]) == (y + border, x + border)
+                assert peaks.value[i] == field[y, x]
+        assert np.isnan(peaks.value[7])

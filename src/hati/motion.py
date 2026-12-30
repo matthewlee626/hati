@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from math import prod
 from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
@@ -116,7 +117,7 @@ def search(
     Ranking uses the stack response, not a detection probability. The returned
     mean uses the same smoothing as the search (default sigma=1.05 pixels).
     """
-    from . import MetalStack, Peaks
+    from . import MetalStack, Peaks, metal_available
 
     v = _numbers(velocities, "velocities")
     if v.ndim != 2 or v.shape[1] != 2:
@@ -124,6 +125,15 @@ def search(
     t = _times(len(cube), times)
     if t.size < 2 or t.max() == t.min():
         raise ValueError("Motion search requires at least two distinct times")
+    # Amortize Metal command submission on small cutouts. Bound search
+    # scratch to about 40 MiB unless even the default six paths exceed it.
+    if "batch" not in options and options.get("tile_size") is None and backend != "cpu":
+        capacity = min(len(v), 2**21 // max(1, prod(np.shape(cube)[1:])))
+        # Two smaller submissions avoid a large one-use allocation on short grids.
+        if len(v) <= 512:
+            capacity = min(capacity, 128)
+        if capacity > 6 and len(t) <= 4096 and metal_available():
+            options["batch"] = capacity
     engine = MetalStack(cube, backend=backend, **options)
     # Limit path storage when searching many rates over a long series.
     peaks = Peaks(np.empty(len(v), "f4"), np.empty(len(v), int), np.empty(len(v), int))

@@ -53,7 +53,7 @@ def _backend(name):
             if name == "metal":
                 raise RuntimeError("Metal backend requires macOS and PyObjC") from exc
         else:
-            if _gpu.Metal.MTLCreateSystemDefaultDevice() is not None:
+            if _gpu.default_device() is not None:
                 return _gpu.DeviceStack
             if name == "metal":
                 raise RuntimeError("No Metal GPU found")
@@ -123,7 +123,12 @@ class MetalStack:
                 raise ValueError("Metal supports up to 4096 frames per trajectory")
             self._device = None
             self.backend = "cpu"
-        self.batch = min(batch, 32, 4096 // self.n) if self._device else batch
+        if self._device:
+            # Allow larger batches on small fields without increasing the
+            # previous 32-path cap for large frames. Each motion uses 16 B.
+            limit = max(32, min(256, 2**21 // (self.h * self.w)))
+            batch = min(batch, limit, 4096 // self.n)
+        self.batch = batch
         self._lock = Lock()
         self._data = np.asarray(data)
         self._masks = [
@@ -156,6 +161,12 @@ class MetalStack:
 
     def _prepare(self, region):
         raw = self._data[region]
+        # Min/max also reject NaN and infinity. The common unmasked case
+        # can skip allocating a full-size boolean array.
+        limit = float(np.finfo(np.float32).max) / (4 * self.n)
+        if not self._masks and self._variance is None and raw.dtype == np.float32:
+            if raw.min() >= -limit and raw.max() <= limit:
+                return raw, np.broadcast_to(True, raw.shape), None
         valid = np.isfinite(raw)
         for mask in self._masks:
             valid &= ~np.asarray(mask[region], dtype=bool)
@@ -170,7 +181,6 @@ class MetalStack:
         else:
             data = np.where(valid, data, 0.0)
         # Leave room for interpolation, summation and paired Gaussian taps.
-        limit = float(np.finfo(np.float32).max) / (4 * self.n)
         if data.min() < -limit or data.max() > limit:
             raise ValueError("Rescale the input for float32 accumulation")
         return data, valid, v

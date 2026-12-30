@@ -99,3 +99,15 @@ def test_npy_cli(tmp_path):
     assert np.load(args.output)[4, 4] == pytest.approx(10)
     with pytest.raises(ValueError, match="already exists"):
         run(args)
+
+
+def test_search_across_batch_boundary(backend):
+    rng = np.random.default_rng(991)
+    cube = rng.normal(size=(8, 35, 39)).astype("f4")
+    rates = rng.uniform(-1, 1, size=(133, 2))
+    rates[-1] = rates[0]
+    auto = search(cube, rates, backend=backend, border=10)
+    small = search(cube, rates, backend=backend, border=10, batch=4)
+    assert auto.index == small.index
+    np.testing.assert_array_equal(auto.peaks, small.peaks)
+    np.testing.assert_array_equal(auto.image, small.image)

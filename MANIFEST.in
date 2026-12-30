@@ -1,1 +1,1 @@
-include README.md REFERENCE.md recovery.py recovery.png benchmark.py compare.py test_*.py
+include README.md REFERENCE.md recovery.py recovery.png benchmark.py profile_metal.py compare.py test_*.py
