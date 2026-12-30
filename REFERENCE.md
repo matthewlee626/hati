@@ -61,6 +61,37 @@ Here rates are pixels/hour. For the CLI, use `--velocities rates.csv` with one n
 
 `shift_and_stack(cube, offsets)` and `MetalStack(cube, sigma=0).coadd(offsets)` give the same unsmoothed 2D weighted mean. Use `MetalStack` directly to reuse GPU buffers or test arbitrary trajectories. `stack()` returns scaled response maps for multiple paths.
 
+## Check a catalog against control tracks
+
+```python
+from hati.validation import check_tracks, match_injections
+
+checks = check_tracks(seq.cube, [best.xy], [path], times=seq.hours, shuffles=32)
+print(checks.first, checks.last, checks.fixed, checks.reversed)
+```
+
+Supply one (x, y) reference pixel and one (frames, 2) offset sequence per candidate.
+For a catalog and a grid of paths, use `np.c_[cat["x"], cat["y"]]` and
+`paths[cat["index"]]`. Use at least four background-subtracted exposures.
+The CPU gathers only requested samples. It rounds positions and offsets
+separately with ties to even and assumes independent unit noise unless you
+supply per-frame inverse variances via `weights`. Missing samples get zero weight.
+Coverage must exceed 0.4 by default within each time split.
+
+Compare both chronological halves with the full-track result. A stationary
+track uses zero offsets, the reversed control negates offsets and seeded
+shuffles permute the path relative to the frames. Positions stay fixed.
+Selection on the same data biases scores. These checks cannot establish
+the false-alarm rate of a whole search.
+
+Run the same search before and after planting artificial sources.
+`match_injections(planted_xy, detected_xy, radius=2, baseline=original_xy)`
+returns one detection index per plant or −1 for misses. The baseline veto
+ignores matches near a pre-existing peak. Supply `planted_velocity`,
+`found_velocity` and `velocity_radius` to require a motion match too.
+Use sparse plants since nearest-first one-to-one matching is greedy.
+Run `python bench_validation.py` for timings.
+
 ## What the numbers mean
 
 - `stack(trials)` returns owned float32 maps. For each trial it sums weighted samples, smooths the sum and divides by the identically filtered valid weights. The map is this mean times `sum(w) / sqrt(sum(w**2))`. A constant field of ones in 16 equally weighted frames gives 4 everywhere with sufficient coverage. Rejected pixels are zero. **This response is unsuitable as a significance estimate.**
