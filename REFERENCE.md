@@ -2,6 +2,33 @@
 
 The optional `fits` extra adds Astropy and SciPy. The core array interface needs neither. FITS reading, astrometry and resampling run on the CPU. The stack, smoothing and trial search use the selected backend.
 
+## Find multiple candidates
+
+```python
+import numpy as np
+from hati.detection import find_candidates
+
+snr = np.zeros((81, 81))
+snr[22, 38], snr[60, 56] = 7.3, 6.1
+peaks = find_candidates(snr, threshold=4.5, radius=3)
+print(peaks[["x", "y", "snr"]])
+```
+
+Use a two-dimensional score image or pass a motion map with `snr`, `index`,
+`velocities`, `flux` and `coverage`. The latter adds the winning trial index,
+vx, vy, flux and coverage to the NumPy table. Missing rate labels yield NaN.
+Filter nonfinite or masked samples and any excluded regions before finding
+local maxima. The default 7 × 7 window keeps tied peaks, including flat plateaus.
+Rows sort by descending score, then ascending y and x. Nearby unequal sources
+within the window can hide each other. Set the radius for your image scale.
+
+For a 5 arcsecond uncertainty at 0.47 arcseconds per pixel, pass
+`center=(x, y), search_radius=5 / 0.47`. Use `border=8` to ignore eight edge
+pixels on every side. The threshold is inclusive and in the units you provide.
+Calibrate it with control fields before interpreting peaks. The CPU implementation
+uses NumPy and optionally SciPy for dense fields. Run `python bench_detection.py`
+with the FITS extra to check against SciPy.
+
 ## Calibrated images to a tracked FITS product
 
 ```python
