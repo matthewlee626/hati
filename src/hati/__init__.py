@@ -7,6 +7,7 @@ from typing import NamedTuple
 import numpy as np
 
 from ._math import cpu_stack, gaussian, noise_variance
+from .verify import verify_track
 from .motion import SearchResult, linear_offsets, search, shift_and_stack, velocity_grid
 
 __all__ = [
@@ -19,6 +20,7 @@ __all__ = [
     "search",
     "shift_and_stack",
     "velocity_grid",
+    "verify_track",
 ]
 
 

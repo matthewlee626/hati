@@ -1,17 +1,18 @@
 """Local image stacking. Run hati --help for units and formats."""
 
 import argparse
+import json
 from pathlib import Path
 
 import numpy as np
 
-from . import MetalStack, linear_offsets, search
+from . import MetalStack, linear_offsets, search, verify_track
 
 
 def _parser():
     parser = argparse.ArgumentParser(
         description="Shift and stack an aligned .npy cube or WCS-calibrated FITS images.",
-        epilog="CSV files have two numeric columns, no header, in input order. Outputs never overwrite existing files.",
+        epilog="Except for --timed-ephemeris, CSV files have two numeric columns, no header, in input order. Outputs never overwrite existing files.",
     )
     parser.add_argument("files", nargs="+", type=Path)
     parser.add_argument(
@@ -31,6 +32,17 @@ def _parser():
     parser.add_argument(
         "--tile-size", type=int, help="Tile width for device memory limits"
     )
+    parser.add_argument(
+        "--verify",
+        action="store_true",
+        help="Measure a prescribed track and controls at the center. Print JSON.",
+    )
+    parser.add_argument(
+        "--shuffles",
+        type=int,
+        default=0,
+        help="Extra full-visit time shuffles with --verify (seed 0)",
+    )
     motion = parser.add_mutually_exclusive_group(required=True)
     motion.add_argument(
         "--motion",
@@ -38,6 +50,11 @@ def _parser():
         type=float,
         metavar=("SPEED", "PA"),
         help="FITS only, arcsec/hour and degrees east of north",
+    )
+    motion.add_argument(
+        "--timed-ephemeris",
+        type=Path,
+        help="FITS only, CSV with UTC, RA_ICRS_deg, Dec_ICRS_deg columns",
     )
     motion.add_argument(
         "--ephemeris",
@@ -94,7 +111,14 @@ def run(args):
         raise ValueError(f"Output already exists: {args.output}")
     if args.border and not args.velocities:
         raise ValueError("--border applies only to --velocities")
+    if args.verify and args.velocities:
+        raise ValueError("--verify requires a prescribed path, not a velocity search")
+    if args.shuffles and not args.verify:
+        raise ValueError("--shuffles requires --verify")
+    if args.verify and len({p.resolve() for p in args.files}) != len(args.files):
+        raise ValueError("Duplicate input path")
     seq = None
+    origin = None
     if any(p.suffix.lower() == ".npy" for p in args.files):
         if len(args.files) != 1 or args.output.suffix.lower() != ".npy":
             raise ValueError("Supply one .npy cube and an .npy output")
@@ -104,6 +128,7 @@ def run(args):
                 args.center,
                 args.motion,
                 args.ephemeris,
+                args.timed_ephemeris,
                 args.hdu,
                 args.size,
                 args.pixel_scale,
@@ -124,7 +149,7 @@ def run(args):
         try:
             from astropy.coordinates import SkyCoord
 
-            from .archive import load_fits
+            from .archive import ephemeris_positions, load_fits
         except ImportError as exc:
             raise ValueError(
                 "Install FITS support with python -m pip install '.[fits]' from the checkout"
@@ -157,7 +182,19 @@ def run(args):
             f"Trial {result.index} | velocity {tuple(result.velocity.tolist())} | peak {result.xy}"
         )
     else:
-        if args.ephemeris:
+        if args.timed_ephemeris:
+            epochs = (
+                seq.times.insert(len(seq.times), seq.reference_time)
+                if args.verify
+                else seq.times
+            )
+            sky = ephemeris_positions(args.timed_ephemeris, epochs)
+            offsets = seq.ephemeris_offsets(sky[: len(cube)])
+            if args.verify:
+                origin = np.asarray(seq.wcs.world_to_pixel(sky[-1])) - (
+                    seq.wcs.wcs.crpix - 1
+                )
+        elif args.ephemeris:
             positions = _pairs(args.ephemeris)
             if positions.shape != (len(cube), 2):
                 raise ValueError("Expected one RA, Dec pair per frame")
@@ -171,16 +208,43 @@ def run(args):
         options.setdefault("sigma", 0)
         engine = MetalStack(cube, batch=1, **options)
         image, backend = engine.coadd(offsets), engine.backend
+        del engine
     if not np.isfinite(image).any():
         raise ValueError(
             "No supported output pixels. Check motion units and field size."
         )
+    if args.verify:
+        report = verify_track(
+            cube,
+            offsets,
+            times,
+            origin=origin,
+            backend=backend,
+            min_coverage=args.min_coverage,
+            tile_size=args.tile_size,
+            sigma=1.05 if args.sigma is None else args.sigma,
+            shuffles=args.shuffles,
+        )
+        report["output"] = args.output.name
+        report["output_sigma_px"] = options["sigma"]
+        report["subtract_static"] = args.subtract_static
+        report["track"] = [
+            dict(index=int(i), dx_px=float(offsets[i, 0]), dy_px=float(offsets[i, 1]))
+            for i in np.argsort(times)
+        ]
+        if seq is not None:
+            report["center_icrs_deg"] = args.center
+            report["pixel_scale_arcsec"] = float(abs(seq.wcs.wcs.cdelt[0]) * 3600)
+            for row in report["track"]:
+                i = row["index"]
+                row.update(file=seq.files[i].name, utc=seq.times[i].utc.isot)
+        message = json.dumps(report, allow_nan=False)
     if seq is None:
         with args.output.open("xb") as stream:
             np.save(stream, image)
     else:
         seq.write(args.output, image, offsets)
-    print(f"{backend} | {len(cube)} frames | {args.output}")
+    print(message if args.verify else f"{backend} | {len(cube)} frames | {args.output}")
 
 
 def main():

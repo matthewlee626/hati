@@ -41,6 +41,39 @@ seq.write("curved.fits", tracked, path)
 
 Use topocentric positions for the observing site. Each position maps to the center of the output. The WCS describes the reference grid. Stars trail on a moving stack. The output `TRACK` table stores `MJD_UTC`, `DX` and `DY` in input order. Separate output names protect earlier runs.
 
+## Verify a predicted track
+
+Use at least four exposures of a single visit. Supply a topocentric ephemeris for the correct observatory. The CSV needs these three columns. Extra columns are ignored, except that any `target` and `site` labels must stay constant.
+
+```csv
+UTC,RA_ICRS_deg,Dec_ICRS_deg
+2025-02-15T01:00:00Z,120.002,15.000
+2025-02-15T01:15:00Z,120.000,15.001
+2025-02-15T01:30:00Z,119.998,15.002
+```
+
+`--timed-ephemeris` interpolates the direction vector between neighboring samples at each exposure midpoint, including across RA zero. Use short steps that resolve curvature. Hati rejects extrapolation, duplicate times and interpolation across gaps longer than 30 minutes. It cannot check that the observatory or orbit is correct. For fast or sharply curved motion, provide per-exposure positions with `--ephemeris`.
+
+In Python, the same checks can start from registered arrays or a FITS sequence. For example, with the files above in `frames/` and the table in `sky.csv`.
+
+```python
+from pathlib import Path
+from hati import verify_track
+from hati.archive import ephemeris_positions, load_fits
+
+seq = load_fits(sorted(Path("frames").glob("*.fits")), (120, 15.001), size=257)
+sky = ephemeris_positions("sky.csv", seq.times)
+offsets = seq.ephemeris_offsets(sky)
+report = verify_track(seq.cube, offsets, seq.hours, shuffles=16)
+print(report["center_contrast_mad"])
+```
+
+- Use odd image dimensions of at least 29 pixels and distinct exposure times. The target must stay inside the cutout. Optional `weights=` follow the frames through sorting. NumPy CLI inputs use frame index as time.
+- The `hati.track.v1` JSON gives `center_contrast_mad` for the first half, last half and all exposures. An odd extra frame goes in the first half. Each group compares the predicted path with a fixed sky position and motion reflected around that position. The fixed position is evaluated at mid-visit from the timed table, or interpolated from the offsets in Python unless you supply `origin=(dx, dy)`. Reflection is a control even for a curved path, where it need not equal a time reversal.
+- Each score is the center pixel minus the median in a 5–14 pixel annulus, divided by 1.4826 times the median absolute deviation there. A missing center, fewer than 50 usable sky pixels or zero scatter yields `null`. Scores are diagnostic. Correlated noise and bright stars can affect them. Never interpret them as calibrated detection probabilities or as accounting for trials in a search.
+- The CLI defaults to Gaussian smoothing at 1.05 pixels for diagnostics and saves an unsmoothed stack. Explicit `--sigma` sets both. `--shuffles N` permutes the full visit's path assignments N times with seed zero. The resulting scores appear in `shuffled_contrast_mad`. Check the chronological JSON `track` against the input-order FITS table using the zero-based input `index`.
+- Select the position and motion before looking at these images. The command does no peak fitting. A position chosen from the same data requires an independent follow-up. With little drift the fixed and moving paths can overlap.
+
 ## Search on the registered grid
 
 ```python
