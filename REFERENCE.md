@@ -102,3 +102,23 @@ on frame count and image dimensions. For peak selection, `border` skips work
 outside the search area while retaining the Gaussian footprint. Use a border
 only when those edge pixels are outside your science region. Full coadds
 always cover the original grid.
+
+### Search timing on a 16 GB M1 Pro
+
+These are warm, alternating measurements against `2f084ee`. The interval
+shows the 10th and 90th percentiles for the new implementation across four
+runs of the benchmark. Wall times include Python overhead.
+
+| Input and path count | Pairs | Previous median | New median | 10th–90th |
+| --- | ---: | ---: | ---: | ---: |
+| 16 × 81 × 81, 256 | 92 | 16.38 ms | 2.73 ms | 2.52–3.37 ms |
+| 16 × 81 × 81, 8,192 | 28 | 480.29 ms | 36.67 ms | 35.05–44.82 ms |
+| 150 × 257 × 257, 81 | 44 | 30.57 ms | 14.50 ms | 13.81–15.64 ms |
+| 60 × 2306 × 1024, 126 | 20 | 357.87 ms | 141.90 ms | 139.34–166.38 ms |
+
+The first three use `search` on in-memory arrays and include stacker
+construction and the winning coadd. The last uses prepared `MetalStack.peaks`
+with a batch of six. The 81-pixel cutouts are real images with a 12-pixel
+border. The larger inputs are synthetic with borders of 32 and 120 pixels.
+All use bilinear interpolation and 1.05-pixel Gaussian smoothing. Individual
+runs vary with system load. FITS reading and registration add separate costs.

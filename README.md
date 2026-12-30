@@ -74,9 +74,9 @@ For your own data, use a registered, background-subtracted array with shape `(fr
 
 ## Performance
 
-On a 16 GB M1 Pro, the [benchmark](compare.py) searched 256 paths through 16 synthetic 81 × 81 images. **Metal took 8.24 ms** and the NumPy reference took 3.72 s. Both found the same peak pixel for every path.
+On a 16 GB M1 Pro, the [benchmark](compare.py) searched 256 paths through 16 synthetic 81 × 81 images. **Metal took 2.86 ms** with batches of 128 paths. The NumPy reference took 2.97 s with batches of 32. Both found the same peak pixel for every path.
 
-Run `python compare.py` on a Mac with Metal to repeat the comparison. Times are medians of five runs after warm-up and cover stacking, smoothing and peak selection on prepared images. They exclude file loading, registration and GPU setup.
+Run `python compare.py` on a Mac with Metal to repeat the comparison. Times are medians of five runs after warm-up and cover stacking, smoothing and peak selection on prepared images. They exclude file loading, registration and GPU setup. See [Profiling Metal searches](REFERENCE.md#profiling-metal-searches) to time a different workload.
 
 ## About
 
