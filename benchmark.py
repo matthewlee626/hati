@@ -7,7 +7,7 @@ from time import perf_counter
 
 import numpy as np
 
-from jovian_metal import MetalStack
+from hati import MetalStack
 
 
 def workload(case, path):

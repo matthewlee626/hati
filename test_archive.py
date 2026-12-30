@@ -8,9 +8,9 @@ from astropy.coordinates import SkyCoord
 from astropy.io import fits
 from astropy.wcs import WCS
 
-from jovian_metal import shift_and_stack
-from jovian_metal.archive import _midpoint, load_fits
-from jovian_metal.cli import _parser, run
+from hati import shift_and_stack
+from hati.archive import _midpoint, load_fits
+from hati.cli import _parser, run
 
 
 @pytest.fixture()
@@ -66,6 +66,7 @@ def test_registration(frames, tmp_path):
     seq.write(tmp_path / "stack.fits", im, path)
     with fits.open(tmp_path / "stack.fits") as hdus:
         assert hdus[0].header["NCOMBINE"] == 3
+        assert "hati weighted mean" in str(hdus[0].header["HISTORY"])
         np.testing.assert_allclose(hdus["TRACK"].data["DX"], path[:, 0])
         assert (
             WCS(hdus[0].header)

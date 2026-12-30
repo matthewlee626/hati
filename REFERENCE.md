@@ -6,8 +6,8 @@ The optional `fits` extra adds Astropy and SciPy. The core array interface needs
 
 ```python
 from pathlib import Path
-from jovian_metal import shift_and_stack
-from jovian_metal.archive import load_fits
+from hati import shift_and_stack
+from hati.archive import load_fits
 
 files = sorted(Path("frames").glob("*.fits"))
 seq = load_fits(files, (148.0171, 14.3716), size=257)
@@ -44,7 +44,7 @@ Use topocentric positions for the observing site. Each position maps to the cent
 ## Search on the registered grid
 
 ```python
-from jovian_metal import linear_offsets, search, velocity_grid
+from hati import linear_offsets, search, velocity_grid
 
 rates = velocity_grid(np.arange(10, 21, 0.5), np.arange(-5, 6, 0.5))
 best = search(seq.cube, rates, times=seq.hours, border=12)

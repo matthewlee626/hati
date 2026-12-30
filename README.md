@@ -1,77 +1,87 @@
-# jovian-metal
+# Hati
 
-**jovian-metal** is a Python package for GPU-accelerated shift-and-stack on Macs. It uses Apple Metal to align and combine exposures along a moving object’s path, making faint sources easier to see.
+**GPU-accelerated shift-and-stack for astronomy in Python.** Hati uses Apple Metal on Macs and falls back to NumPy on the CPU. It works with calibrated FITS exposures and registered NumPy arrays.
 
-![A faint simulated source in one exposure, a blurred fixed-sky stack, and a sharp point in the motion-aligned stack](recovery.png)
+A faint moon or asteroid can disappear into the noise of a single exposure. Hati shifts each frame to follow the object, then combines the frames. If you don’t know the motion, Hati can search a grid of trial velocities.
 
-*The demo tests 169 paths across 16 simulated exposures and recovers the source moving 24 pixels right and 12 pixels up.*
+![A simulated source is hard to see in one exposure, trails in a fixed-sky stack and appears as a point in the motion-aligned stack](recovery.png)
 
-## Try it on your Mac
+*In this simulation, Hati tests 169 paths through 16 exposures. The best match follows the source 24 pixels right and 12 pixels up.*
 
-You’ll need Git and Python 3.11 or later. The [demo](recovery.py) generates its own images.
+## Install and try the demo
+
+With Git and Python 3.11 or later, run the following in a terminal. The [demo](recovery.py) generates its own data.
 
 ```sh
-git clone https://github.com/matthewlee626/jovian-metal.git
-cd jovian-metal
+git clone https://github.com/matthewlee626/hati.git
+cd hati
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install '.[fits]'
 python recovery.py
 ```
 
-The demo prints the backend, the peak pixel and the motion across the sequence.
+For arrays alone, use `python -m pip install .` to skip Astropy and SciPy.
+
+On a Mac with Metal available, the demo prints
 
 ```text
 metal | 169 paths | x=24, y=24
 Displacement in pixels [ 24. -12.]
 ```
 
-For NumPy arrays alone, install with `python -m pip install .` to skip the FITS dependencies.
+The first line reports the peak position halfway through the sequence. The second gives the total motion. On the CPU, the first line starts with `cpu`.
+
+## Stack FITS images
+
+For a target with a predicted position and motion, use `hati` from the terminal. Replace the example values with your own. The exposures should cover the same field, have comparable flux scales, and include celestial coordinates (WCS) and timing information in their headers.
+
+```sh
+hati frames/*.fits --center 148.0171 14.3716 --size 257 \
+  --motion 8.5 292 -o tracked.fits
+```
+
+- `--center` sets the target’s right ascension and declination in ICRS degrees halfway between the earliest and latest exposure midpoints.
+- `--motion` sets the speed in arcseconds per hour and the position angle in degrees east of north.
+- `--size 257` selects a 257 × 257 pixel cutout.
+
+Hati writes a background-subtracted stack to `tracked.fits`. The `TRACK` table records each exposure’s UTC midpoint and pixel offsets.
+
+For a curved path, replace `--motion 8.5 292` with `--ephemeris positions.csv`. Supply one headerless RA, Dec pair in degrees per exposure, in input order. See the [FITS guide](REFERENCE.md) for image extensions, star subtraction and coordinate checks.
 
 ## Search for motion in Python
 
-Run this from the repository root to reproduce the demo. The example treats the sequence as one hour long, so each trial velocity is in pixels per hour.
+Run this example from the repository root. It treats the demo sequence as one hour of observations, so velocities are in pixels per hour.
 
 ```python
 import numpy as np
-from jovian_metal import search, shift_and_stack, velocity_grid
+import hati
 from recovery import simulate
 
 cube = simulate()
 hours = np.linspace(0, 1, len(cube))
 rates = range(-36, 37, 6)
-best = search(cube, velocity_grid(rates, rates), times=hours, border=6)
+best = hati.search(cube, hati.velocity_grid(rates, rates), times=hours, border=6)
 print(best.backend, best.velocity, best.xy)
 
-# Once you know the motion, stack directly without smoothing.
-image = shift_and_stack(cube, velocity=best.velocity, times=hours)
+# Stack along the best path without smoothing.
+image = hati.shift_and_stack(cube, velocity=best.velocity, times=hours)
 ```
 
-For your own data, replace `simulate()` with a registered, background-subtracted array of shape `(frames, height, width)`. Use the actual exposure midpoints, even if they’re unevenly spaced. Positive x follows increasing column numbers and positive y follows increasing row numbers.
-
-Both functions use Metal when available and fall back to NumPy on the CPU. To choose explicitly, pass `backend="metal"` or `backend="cpu"`.
-
-## Stack archival FITS images
-
-Use calibrated exposures of the same field with comparable flux scales, celestial coordinates (WCS) and exposure times in the headers.
-
-```sh
-jovian-metal frames/*.fits --center 148.0171 14.3716 --size 257 \
-  --motion 8.5 292 -o tracked.fits
-```
-
-- `--center` gives the predicted right ascension and declination in ICRS degrees halfway between the earliest and latest exposure midpoints.
-- `--motion` gives the speed in arcseconds per hour and position angle in degrees east of north.
-- `--size 257` selects a 257 × 257 pixel cutout.
-
-`tracked.fits` contains the aligned, background-subtracted stack and a `TRACK` table of UTC midpoints and pixel offsets.
-
-For a curved path, replace `--motion 8.5 292` with `--ephemeris positions.csv`. Supply one headerless RA, Dec pair in degrees per exposure, in input order. See the [FITS guide](REFERENCE.md) for multiple image extensions, star subtraction and coordinate checks.
+For your own data, use a registered, background-subtracted array with shape `(frames, height, width)` and the actual exposure midpoints. Positive x follows increasing column numbers and positive y follows increasing row numbers. To choose a backend explicitly, pass `backend="metal"` or `backend="cpu"`.
 
 **Check a candidate** by stacking each half of the sequence separately. Look for a peak at the predicted position in both halves and a weaker signal when you reverse the motion. [How to interpret the scores](REFERENCE.md#what-the-numbers-mean)
 
 ## Performance
 
-On a 16 GB M1 Pro, the [benchmark](compare.py) searched 256 paths through 16 synthetic 81 × 81 images. **Metal took 8.45 ms** and the NumPy reference took 3.01 s. Both found the same peak pixel for every path.
+On a 16 GB M1 Pro, the [benchmark](compare.py) searched 256 paths through 16 synthetic 81 × 81 images. **Metal took 8.24 ms** and the NumPy reference took 3.72 s. Both found the same peak pixel for every path.
 
-Run `python compare.py` to repeat the comparison. Times are medians of five runs after warm-up and cover stacking, smoothing and peak selection on prepared images. File loading, registration and GPU setup are excluded.
+Run `python compare.py` on a Mac with Metal to repeat the comparison. Times are medians of five runs after warm-up and cover stacking, smoothing and peak selection on prepared images. They exclude file loading, registration and GPU setup.
+
+## About
+
+Hati takes its name from the [Norse wolf that chases the Moon](https://science.nasa.gov/saturn/moons/hati/).
+
+Upgrading from `jovian-metal`? Use `import hati` and the `hati` command. Older notebooks can still import top-level functions and classes from `jovian_metal`. For FITS helpers, switch to `hati.archive`.
+
+[MIT license](LICENSE) · Copyright © 2026 Matthew Lee

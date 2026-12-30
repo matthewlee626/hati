@@ -4,7 +4,7 @@ from time import perf_counter
 import numpy as np
 
 from benchmark import workload
-from jovian_metal import MetalStack
+from hati import MetalStack
 
 cube, shifts, _, border = workload("cutout", None)
 shifts = shifts[:256]

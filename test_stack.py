@@ -2,7 +2,7 @@
 
 import numpy as np
 import pytest
-from jovian_metal import MetalStack
+from hati import MetalStack
 from scipy.ndimage import gaussian_filter, map_coordinates
 
 
@@ -235,13 +235,13 @@ def test_frame_limit(backend):
 def test_auto_without_device(monkeypatch):
     import sys
 
-    from jovian_metal import metal_available
+    from hati import metal_available
 
     monkeypatch.setitem(sys.modules, "Metal", None)
-    import jovian_metal
+    import hati
 
-    monkeypatch.delattr(jovian_metal, "_gpu", raising=False)
-    monkeypatch.setitem(sys.modules, "jovian_metal._gpu", None)
+    monkeypatch.delattr(hati, "_gpu", raising=False)
+    monkeypatch.setitem(sys.modules, "hati._gpu", None)
     assert not metal_available()
     assert MetalStack(np.ones((1, 3, 4))).backend == "cpu"
     with pytest.raises(RuntimeError):
@@ -269,9 +269,9 @@ def test_exact_coverage_cutoff_and_rejected_inputs(backend):
 @pytest.mark.parametrize("mode", ["nearest", "bilinear"])
 @pytest.mark.parametrize("sigma", [0, 1.05, 2.3])
 def test_metal_propagation_matches_cpu(monkeypatch, mode, sigma):
-    import jovian_metal
+    import hati
 
-    if not jovian_metal.metal_available():
+    if not hati.metal_available():
         pytest.skip("No Metal GPU")
     rng = np.random.default_rng(1401)
     cube = rng.normal(size=(5, 17, 23))
@@ -296,7 +296,7 @@ def test_metal_propagation_matches_cpu(monkeypatch, mode, sigma):
         # The CPU variance implementation must never be called on this path.
         with monkeypatch.context() as ctx:
             ctx.setattr(
-                jovian_metal, "noise_variance", lambda *a: pytest.fail("CPU variance")
+                hati, "noise_variance", lambda *a: pytest.fail("CPU variance")
             )
             result = engine.statistics(shifts)
             for x, y in zip(result, ref, strict=True):

@@ -1,10 +1,10 @@
-"""Run with Python 3.11+ and jovian-metal. Use --plot with matplotlib for the README figure."""
+"""Run with Python 3.11+ and hati. Use --plot with matplotlib for the README figure."""
 
 import sys
 
 import numpy as np
 
-from jovian_metal import MetalStack, linear_offsets, search, velocity_grid
+from hati import MetalStack, linear_offsets, search, velocity_grid
 
 
 def simulate():

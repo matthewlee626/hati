@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from jovian_metal import (
+from hati import (
     MetalStack,
     linear_offsets,
     metal_available,
@@ -9,7 +9,7 @@ from jovian_metal import (
     shift_and_stack,
     velocity_grid,
 )
-from jovian_metal.cli import _parser, run
+from hati.cli import _parser, run
 
 
 @pytest.fixture(params=["cpu", "metal"])
@@ -99,3 +99,11 @@ def test_npy_cli(tmp_path):
     assert np.load(args.output)[4, 4] == pytest.approx(10)
     with pytest.raises(ValueError, match="already exists"):
         run(args)
+
+
+def test_legacy_notebook_imports():
+    import hati
+    import jovian_metal
+
+    for name in hati.__all__:
+        assert getattr(jovian_metal, name) is getattr(hati, name)

@@ -135,7 +135,7 @@ class FITSSequence:
         header["NCOMBINE"] = len(self.cube)
         header["MJD-AVG"] = (self.reference_time.utc.mjd, "Motion reference time (UTC)")
         header["TIMESYS"] = "UTC"
-        header.add_history("jovian-metal weighted mean on a moving reference grid")
+        header.add_history("hati weighted mean on a moving reference grid")
         columns = [
             fits.Column(name="MJD_UTC", format="D", unit="d", array=self.times.utc.mjd),
             fits.Column(

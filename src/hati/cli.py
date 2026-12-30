@@ -1,4 +1,4 @@
-"""Local image stacking. Run jovian-metal --help for units and formats."""
+"""Local image stacking. Run hati --help for units and formats."""
 
 import argparse
 from pathlib import Path
@@ -188,7 +188,7 @@ def main():
     try:
         run(parser.parse_args())
     except (ValueError, RuntimeError, OSError) as exc:
-        parser.exit(2, f"jovian-metal: {exc}\n")
+        parser.exit(2, f"{parser.prog}: {exc}\n")
 
 
 if __name__ == "__main__":
