@@ -82,6 +82,4 @@ Run `python compare.py` on a Mac with Metal to repeat the comparison. Times are 
 
 Hati takes its name from the [Norse wolf that chases the Moon](https://science.nasa.gov/saturn/moons/hati/).
 
-Upgrading from `jovian-metal`? Use `import hati` and the `hati` command. Older notebooks can still import top-level functions and classes from `jovian_metal`. For FITS helpers, switch to `hati.archive`.
-
 [MIT license](LICENSE) · Copyright © 2026 Matthew Lee
