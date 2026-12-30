@@ -25,6 +25,33 @@ seq.write("tracked.fits", image, offsets)
 - Pick a field wide enough for the entire track plus sky on both sides. Outside-detector samples and missing pixels are marked invalid. For a mask already on the registered grid, pass `mask=` to the stacker. Camera-specific data-quality flags are not automatically interpreted.
 - Registration uses bilinear interpolation. It correlates the noise and does not perform flux-conserving photometric reprojection. Treat the image as a search product. Verify photometry and astrometry against the original frames.
 
+## Reject bright artifacts
+
+```python
+from hati.robust import robust_stack
+
+result = robust_stack(seq.cube, offsets, method="drop_max", min_count=3)
+print(result.mean.shape, result.rejected.max())
+```
+
+Use registered frames and one (dx, dy) offset per exposure. Pass zero
+offsets for prealigned stamps. Both methods round to the nearest pixel
+with ties to even. Out-of-frame samples, masks, NaNs and zero weights are
+missing. Supply nonnegative per-frame weights or input pixel maps with
+`weights=`. The output counts distinguish rejected from missing samples.
+Pixels with fewer than `min_count` retained samples have NaN means.
+
+* `drop_max` removes one brightest sample per pixel, first in frame order
+  on ties. This biases the mean downward. Use it to check whether one
+  exposure dominates a detection.
+* `sigma_clip` iteratively rejects values outside the unweighted mean
+  ± `sigma` population standard deviations (defaults 3 and 3 iterations).
+  The final mean uses your weights. In small stacks an outlier can inflate
+  its own threshold. Rounding near the cutoff can differ between Metal
+  and CPU. Compare retained counts when a decision is marginal.
+
+Run `python bench_robust.py` to compare both methods on synthetic images.
+
 ## Curved motion
 
 For a table of ICRS positions in decimal degrees, sampled at the times printed above, use
