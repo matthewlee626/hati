@@ -88,6 +88,41 @@ seq.write("best.fits", best.image, path)
 
 Here rates are pixels/hour. For the CLI, use `--velocities rates.csv` with one numeric vx,vy pair per trial. For a single path, use `--velocity VX VY` or `--offsets offsets.csv` with one dx,dy pair per file. An aligned `.npy` cube accepts the same options with velocities in pixels/frame and writes a 2D `.npy` output. Pass irregular times explicitly in Python.
 
+## Best motion at each pixel
+
+To search the full field, give each trial an (x, y) velocity in pixels per time unit.
+Use registered, sky-subtracted images with independent unit noise, or pass inverse
+variances as one weight per frame. No smoothing is applied.
+
+```python
+from hati.maps import velocity_map
+
+field = velocity_map(seq.cube, rates, times=seq.hours)
+print(field.snr.shape)   # one score per output pixel
+y, x = np.unravel_index(field.snr.argmax(), field.snr.shape)
+if field.index[y, x] >= 0:
+    print(rates[field.index[y, x]], field.flux[y, x], field.coverage[y, x])
+```
+
+`field.velocity` materializes two rate planes as an array of shape (height, width, 2).
+Offsets round to the nearest pixel with ties to even. Refine promising rates
+with the bilinear `shift_and_stack` function. The first trial wins an exact tie.
+A pixel without enough data gets index −1, score −∞ and zero flux and coverage.
+
+For curved paths or Roman-style matched filters, use
+`hati.maps.search_map(A, B, offsets, full_weight=nominal, velocities=rates)`.
+Supply a numerator A and nonnegative weight B per frame and pixel, both zero at gaps.
+For ordinary images A is intensity times inverse variance and B is inverse variance.
+Pass (trials, frames, 2) pixel offsets and optional rate labels. Each trial
+sums the two planes along the path. Its score is ΣA / √ΣB, fitted flux is
+ΣA / ΣB and coverage is ΣB / nominal. Supply the expected total weight
+for a fully observed pixel. Coverage must exceed `min_coverage` (default 0.4).
+A local score selected over many trials needs independent false-alarm checks.
+
+Both backends keep one winner per pixel. Metal stores both float32 input cubes,
+the offsets and four output planes on the device. Use smaller cutouts for inputs
+that exceed the device buffer limit. Run `python bench_maps.py` to compare backends.
+
 ## Array conventions
 
 `linear_offsets(times, velocity, reference_time=None)` returns one offset per frame relative to the midpoint of the time span. A list of velocity pairs yields an array of shape (trials, frames, 2). Times can be uneven and unsorted. The point sampled for output (x, y) is (x + dx, y + dy). A positive dx follows a source moving toward larger columns.

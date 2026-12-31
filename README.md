@@ -83,6 +83,8 @@ For your own data, use a registered, background-subtracted array with shape `(fr
 
 **Check a candidate** by stacking each half of the sequence separately. Look for a peak at the predicted position in both halves and a weaker signal when you reverse the motion. [How to interpret the scores](REFERENCE.md#what-the-numbers-mean)
 
+For a field with several moving sources, [map the best velocity at each pixel](REFERENCE.md#best-motion-at-each-pixel) with `hati.maps.velocity_map`.
+
 ## Performance
 
 On a 16 GB M1 Pro, the [benchmark](compare.py) searched 256 paths through 16 synthetic 81 × 81 images. **Metal took 2.86 ms** with batches of 128 paths. The NumPy reference took 2.97 s with batches of 32. Both found the same peak pixel for every path.
