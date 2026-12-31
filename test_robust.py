@@ -76,3 +76,17 @@ def test_invalid():
     ]:
         with pytest.raises(ValueError):
             robust_stack(np.ones((2, 3, 4)), np.zeros((2, 2)), **kw)
+
+
+@pytest.mark.parametrize("method", ["drop_max", "sigma_clip"])
+def test_robust_weight_scale(backend, method):
+    cube = np.full((5, 3, 3), 100, dtype="f4")
+    result = robust_stack(
+        cube, np.zeros((5, 2)), method=method, weights=[1e36] * 5, backend=backend
+    )
+    np.testing.assert_allclose(result.mean, 100, rtol=1e-6)
+
+
+def test_unsupported_weight_range():
+    with pytest.raises(ValueError, match="Weight range"):
+        robust_stack(np.ones((2, 2, 2)), np.zeros((2, 2)), weights=[1e-25, 1e25])

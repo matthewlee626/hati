@@ -63,6 +63,13 @@ def robust_stack(
     wt = np.asarray(wt, dtype="f4")
     if not np.isfinite(wt).all() or wt.min() < 0:
         raise ValueError("Weights must be finite and nonnegative")
+    # Only relative weights affect a mean. Avoid overflowing sum(w * x)
+    # when the user supplies large but finite inverse variances.
+    if wt.max() > 1:
+        scaled = wt / wt.max()
+        if np.any((wt > 0) & (scaled < np.finfo("f4").tiny)):
+            raise ValueError("Weight range exceeds float32 precision")
+        wt = scaled
     a = np.asarray(data, dtype="f4")
     valid = np.isfinite(a) & ~np.ma.getmaskarray(data)
     weight = np.where(valid, np.broadcast_to(wt, a.shape), np.float32(0))
