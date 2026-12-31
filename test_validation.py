@@ -66,3 +66,24 @@ def test_half_pixel_offsets_round_before_translation():
     cube[:, 1, 1] = 3
     r = check_tracks(cube, [[1, 1]], np.full((1, 4, 2), 0.5))
     assert r.predicted[0] == 6
+
+
+def test_seeded_controls_respect_time_order():
+    t = np.arange(5)
+    path = np.array([np.c_[t - 2, t * 0]])
+    cube = np.zeros((5, 9, 9))
+    cube[t, 4, t + 2] = t + 1
+    a = check_tracks(cube, [[4, 4]], path, times=t, shuffles=5)
+    b = check_tracks(cube[::-1], [[4, 4]], path[:, ::-1], times=t[::-1], shuffles=5)
+    np.testing.assert_array_equal(a.shuffled, b.shuffled)
+
+
+@pytest.mark.parametrize("count", [7, 8, 9])
+def test_uniform_coverage_is_strict(count):
+    cube = np.full((20, 3, 3), 2.0)
+    cube[count:] = np.nan
+    checks = check_tracks(cube, [[1, 1]], np.zeros((1, 20, 2)), weights=[0.1] * 20)
+    if count <= 8:
+        assert np.isnan(checks.predicted[0])
+    else:
+        assert checks.predicted[0] == pytest.approx(2 * np.sqrt(0.9))

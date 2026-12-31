@@ -64,6 +64,9 @@ def check_tracks(
     wt = np.ones(n) if weights is None else _numbers(weights, "weights")
     if wt.shape != (n,) or (wt <= 0).any():
         raise ValueError("Supply a positive inverse variance per frame")
+    scale = wt[0] if np.all(wt == wt[0]) else 1.0
+    if scale != 1.0:
+        wt = np.ones(n)
     order = np.argsort(t)
     first, last = np.array_split(order, 2)
 
@@ -76,13 +79,26 @@ def check_tracks(
         keep = inside & np.isfinite(samples)
         mass = (wt[idx] * keep).sum(1)
         signal = (wt[idx] * np.where(keep, samples, 0)).sum(1)
-        ok = mass > min_coverage * wt[idx].sum()
-        return np.divide(signal, np.sqrt(mass), out=np.full(len(xy), np.nan), where=ok)
+        # Mirror the map's float32 support comparison in frame order.
+        # Preserve higher precision for the diagnostic score itself.
+        samples_in_order = np.argsort(idx)
+        weights32 = wt[idx[samples_in_order]].astype("f4")
+        support = np.cumsum(weights32 * keep[:, samples_in_order], axis=1)[:, -1]
+        ok = support > np.float32(min_coverage) * weights32.sum()
+        return np.divide(
+            signal * np.sqrt(scale),
+            np.sqrt(mass),
+            out=np.full(len(xy), np.nan),
+            where=ok,
+        )
 
     rng = np.random.default_rng(seed)
     shuffled = np.empty((len(xy), shuffles))
     for i in range(shuffles):
-        shuffled[:, i] = score(paths[:, rng.permutation(n)], order)
+        # Draw permutations in chronological order, as in verify_track.
+        permutation = np.empty_like(order)
+        permutation[order] = rng.permutation(order)
+        shuffled[:, i] = score(paths[:, permutation], order)
     return TrackChecks(
         score(paths, order),
         score(paths, first),
