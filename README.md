@@ -49,6 +49,17 @@ Hati writes a background-subtracted stack to `tracked.fits`. The `TRACK` table r
 
 For a curved path, replace `--motion 8.5 292` with `--ephemeris positions.csv`. Supply one headerless RA, Dec pair in degrees per exposure, in input order. See the [FITS guide](REFERENCE.md) for image extensions, star subtraction and coordinate checks.
 
+### Check a predicted path
+
+If your CSV lists sky positions at regular intervals, use its `UTC`, `RA_ICRS_deg` and `Dec_ICRS_deg` columns to match the exposures by time.
+
+```sh
+hati frames/*.fits --center 120 15.001 --size 257 \
+  --timed-ephemeris sky.csv --verify --shuffles 16 -o check.fits > check.json
+```
+
+Check that the predicted position stands out in **both halves** and weakens with fixed, reversed and shuffled motion. The JSON reports center contrast for each check. See the [CSV example and interpretation](REFERENCE.md#verify-a-predicted-track) before using the scores.
+
 ## Search for motion in Python
 
 Run this example from the repository root. It treats the demo sequence as one hour of observations, so velocities are in pixels per hour.

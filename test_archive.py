@@ -150,3 +150,77 @@ def test_compressed_ephemeris_cli(frames, tmp_path):
     assert fits.getdata(output)[16, 16] == pytest.approx(12, abs=1e-4)
     with pytest.raises(ValueError, match="already exists"):
         run(args)
+
+
+def test_timed_positions(tmp_path):
+    from astropy.time import Time
+    from hati.archive import ephemeris_positions
+
+    path = tmp_path / "sky.csv"
+    header = "site,UTC,RA_ICRS_deg,Dec_ICRS_deg\n"
+    start = "A,2025-01-01T00:00:00Z,359.99,0\n"
+    end = "A,2025-01-01T00:20:00Z,0.01,0\n"
+    path.write_text(header + end + start)
+    times = Time(["2025-01-01T00:20:00", "2025-01-01T00:10:00"])
+    sky = ephemeris_positions(path, times)
+    np.testing.assert_allclose(sky.ra.wrap_at("180d").deg, [0.01, 0], atol=1e-10)
+    with pytest.raises(ValueError, match="gap"):
+        ephemeris_positions(path, times, max_gap_minutes=10)
+    with pytest.raises(ValueError, match="bracket"):
+        ephemeris_positions(path, Time(["2025-01-01T00:20:01"]))
+    for row in [
+        start,
+        end.replace("A,", "B,"),
+        end.replace("0.01", "nan"),
+        end.replace("0.01", ""),
+    ]:
+        path.write_text(header + start + row)
+        with pytest.raises(ValueError):
+            ephemeris_positions(path, times)
+
+
+def test_verified_fits(tmp_path, capsys):
+    import json
+
+    files = []
+    rng = np.random.default_rng(7)
+    for i in (3, 0, 2, 1):
+        w = WCS(naxis=2)
+        w.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+        w.wcs.crval = [12, 0]
+        w.wcs.crpix = [25, 25]
+        w.wcs.cdelt = [-1 / 3600, 1 / 3600]
+        header = w.to_header()
+        header["DATE-AVG"] = f"2025-01-01T00:{5 * i:02d}:00"
+        data = rng.normal(size=(49, 49))
+        data[24, 24 + 6 - 4 * i] += 30
+        path = tmp_path / f"{i}.fits"
+        fits.writeto(path, data, header)
+        files.append(str(path))
+    table = tmp_path / "pos.csv"
+    table.write_text(
+        f"UTC,RA_ICRS_deg,Dec_ICRS_deg\n2025-01-01T00:00:00,{12 - 6 / 3600},0\n2025-01-01T00:15:00,{12 + 6 / 3600},0\n"
+    )
+    out = tmp_path / "out.fits"
+    args = _parser().parse_args(
+        files
+        + [
+            "--center",
+            "12",
+            "0",
+            "--size",
+            "39",
+            "--timed-ephemeris",
+            str(table),
+            "--verify",
+            "-o",
+            str(out),
+        ]
+    )
+    run(args)
+    report = json.loads(capsys.readouterr().out)
+    assert report["center_contrast_mad"]["all"]["predicted"] > 10
+    assert [r["index"] for r in report["track"]] == [1, 3, 2, 0]
+    with fits.open(out) as hdus:
+        assert hdus[0].data[19, 19] > 25
+        np.testing.assert_allclose(hdus["TRACK"].data["DX"], [-6, 6, -2, 2], atol=1e-5)

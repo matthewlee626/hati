@@ -1,5 +1,6 @@
 """Optional FITS input and WCS registration for small astronomical fields."""
 
+import csv
 import warnings
 from dataclasses import dataclass
 from pathlib import Path
@@ -211,3 +212,50 @@ def load_fits(
             )
             cube -= np.nanmedian(cube, axis=0)
     return FITSSequence(cube, Time(times), grid, paths)
+
+
+def ephemeris_positions(path, times, *, max_gap_minutes=30):
+    """Interpolate unit vectors on short arcs, including across RA zero."""
+    if not np.isfinite(max_gap_minutes) or max_gap_minutes <= 0:
+        raise ValueError("Expected a positive maximum ephemeris gap")
+    with Path(path).open(newline="", encoding="utf-8-sig") as f:
+        reader = csv.DictReader(f)
+        if not {"UTC", "RA_ICRS_deg", "Dec_ICRS_deg"} <= set(reader.fieldnames or []):
+            raise ValueError("Expected UTC, RA_ICRS_deg, Dec_ICRS_deg columns")
+        rows = list(reader)
+    if len(rows) < 2:
+        raise ValueError("Need at least two ephemeris rows")
+    if any(
+        not (row[k] or "").strip()
+        for row in rows
+        for k in ("UTC", "RA_ICRS_deg", "Dec_ICRS_deg")
+    ):
+        raise ValueError("Missing time or position in ephemeris")
+    for field in ("target", "site"):
+        if len({r.get(field) for r in rows}) != 1:
+            raise ValueError(f"Mixed {field} values in ephemeris")
+    stamps = Time([r["UTC"].strip() for r in rows], format="isot", scale="utc")
+    ra, dec = np.array([[r["RA_ICRS_deg"], r["Dec_ICRS_deg"]] for r in rows], float).T
+    if not np.isfinite([ra, dec]).all() or np.any((ra < 0) | (ra >= 360)):
+        raise ValueError("Invalid ephemeris coordinates")
+    xyz = SkyCoord(ra, dec, unit="deg").cartesian.xyz.value
+    order = stamps.argsort()
+    seconds = (stamps[order] - stamps[order[0]]).sec
+    query = (times - stamps[order[0]]).sec
+    if np.ma.is_masked(query) or not np.size(query) or not np.all(np.isfinite(query)):
+        raise ValueError("Expected finite exposure times")
+    if (np.diff(seconds) <= 0).any():
+        raise ValueError("Duplicate UTC in ephemeris")
+    if query.min() < -1e-6 or query.max() > seconds[-1] + 1e-6:
+        raise ValueError("Ephemeris does not bracket every exposure midpoint")
+    # Do not silently bridge missing nights in a multi-night pointing table.
+    right = np.searchsorted(seconds, query).clip(1, len(seconds) - 1)
+    between = (query > seconds[right - 1] + 1e-6) & (query < seconds[right] - 1e-6)
+    if np.any(
+        between & (seconds[right] - seconds[right - 1] > max_gap_minutes * 60 + 1e-6)
+    ):
+        raise ValueError("Interpolation crosses an excessive ephemeris gap")
+    x, y, z = [np.interp(query, seconds, c[order]) for c in xyz]
+    if np.any(np.hypot(np.hypot(x, y), z) < 1e-8):
+        raise ValueError("Cannot interpolate antipodal positions")
+    return SkyCoord(np.arctan2(y, x), np.arctan2(z, np.hypot(x, y)), unit="rad")
