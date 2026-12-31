@@ -311,3 +311,57 @@ kernel void finish_noise(device const float2 *src [[buffer(0)]],
     }
     signal[k]=float2(s.x/s.y,(sum/s.y)/s.y);
 }
+
+// Iterative clipping needs only the intersection of earlier accepted intervals.
+// With zero iterations, identify the brightest sample and skip it on the last pass.
+kernel void robust_stack(device const float *data [[buffer(0)]],
+                         device const float *weight [[buffer(1)]],
+                         device const int2 *offset [[buffer(2)]],
+                         constant uint4 &d [[buffer(3)]],
+                         constant float &sigma [[buffer(4)]],
+                         device float *mean [[buffer(5)]],
+                         device uint *used [[buffer(6)]],
+                         device uint *rejected [[buffer(7)]],
+                         uint2 xy [[thread_position_in_grid]]) {
+    float lo = -MAXFLOAT, hi = MAXFLOAT, brightest = -MAXFLOAT;
+    uint skip = d.z, initial = 0, previous = d.z + 1;
+    for (uint pass = 0; pass <= max(d.w, 1u); ++pass) {
+        bool finish = pass == max(d.w, 1u);
+        uint count = 0;
+        float center = 0, m2 = 0, signal = 0, mass = 0;
+        for (uint j = 0; j < d.z; ++j) {
+            int2 q = int2(xy) + offset[j];
+            if (uint(q.x) >= d.x || uint(q.y) >= d.y || j == skip) continue;
+            uint i = (j * d.y + q.y) * d.x + q.x;
+            float v = data[i], w = weight[i];
+            if (w == 0 || v < lo || v > hi) continue;
+            ++count;
+            signal += v * w;
+            mass += w;
+            if (d.w == 0 && !finish) {
+                if (skip == d.z || v > brightest) {
+                    brightest = v;
+                    skip = j;
+                }
+            } else if (!finish) {
+                float delta = v - center;
+                center += delta / count;
+                m2 += delta * (v - center);
+            }
+        }
+        if (!pass) initial = count;
+        if (finish || count == previous || count == 0) {
+            uint i = xy.y * d.x + xy.x;
+            mean[i] = mass > 0 ? signal / mass : 0;
+            used[i] = count;
+            rejected[i] = initial - count;
+            return;
+        }
+        previous = count;
+        if (d.w) {
+            float limit = sigma * sqrt(max(0.f, m2 / count));
+            lo = max(lo, center - limit);
+            hi = min(hi, center + limit);
+        }
+    }
+}
