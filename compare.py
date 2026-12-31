@@ -10,7 +10,8 @@ cube, shifts, _, border = workload("cutout", None)
 shifts = shifts[:256]
 results = {}
 for backend in ("cpu", "metal"):
-    engine = MetalStack(cube, backend=backend, batch=32, interpolation="bilinear")
+    batch = 128 if backend == "metal" else 32
+    engine = MetalStack(cube, backend=backend, batch=batch, interpolation="bilinear")
     reference = engine.peaks(shifts, border=border)
     results[backend] = reference
     times = []

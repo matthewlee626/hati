@@ -14,9 +14,14 @@ def view(buffer, dtype=np.float32):
 
 
 @cache
+def default_device():
+    return Metal.MTLCreateSystemDefaultDevice()
+
+
+@cache
 def _runtime():
     """Share only device resources. Each stack owns its input and scratch buffers."""
-    device = Metal.MTLCreateSystemDefaultDevice()
+    device = default_device()
     if device is None:
         raise RuntimeError("No Metal GPU found")
     source = Path(__file__).with_name("shift_stack.metal").read_text()
@@ -44,8 +49,7 @@ class DeviceStack:
         accumulate = _pipeline("weighted" if bilinear else "accumulate")
         smooth = _pipeline("smooth")
         self.n, self.h, self.w = n, h, w = data.shape
-        self.work_cols = w if bilinear else (w + 3) // 4
-        self.work_rows = (h + 1) // 2 if bilinear else h
+        self.block = (1, 2) if bilinear else (4, 1)
         if max(n, batch) * h * w >= 2**32:
             raise ValueError("Metal index range exceeded. Use tile_size.")
 
@@ -54,6 +58,7 @@ class DeviceStack:
         self.batch = batch
         self.cube = upload(data)
         masked = valid.strides != (0, 0, 0)
+        self.can_pair = bilinear and not masked
         self.valid = upload(valid) if masked else alloc(1)
         self.dims = upload(np.array([w, h, n, masked], dtype="u4"))
         self.offsets = alloc(n * batch * 16)
@@ -67,6 +72,7 @@ class DeviceStack:
         kernel = upload(g[radius:].astype("f4"))
         self.kernel = kernel
         self.radius = radius
+        self.response = alloc(16)
         self.stages = [
             (
                 accumulate,
@@ -77,13 +83,14 @@ class DeviceStack:
                     self.sums,
                     self.coverage,
                     self.dims,
+                    self.response,
                 ],
             )
         ]
-        self.strips = min(4096, w * h)
+        # Aim for 32 samples per strip on cutouts to bound the CPU reduction.
+        self.strips = min(w * h, 4096, max(256, (w * h + 31) // 32))
         self.partial = alloc(batch * self.strips * 8)
         self.border = alloc(4)
-        self.response = alloc(16)
         self.settings = view(self.response)
         if radius:
             self.temp = alloc(h * w * batch * 8)
@@ -224,7 +231,11 @@ class DeviceStack:
         variance=None,
         valid=None,
     ):
-        self.settings[:] = scale, threshold, missing, 0
+        # Peaks only need the search region plus the Gaussian halo.
+        # Align to the output blocks processed by the sampling kernels.
+        margin = max(0, (border or 0) - self.radius) // 4 * 4
+        width, height = self.w - 2 * margin, self.h - 2 * margin
+        self.settings[:] = scale, threshold, missing, margin
         # Positive scale requests a response map. Zero preserves both signal
         # and support for normalization in the last noise pass.
         stats = scale == 0
@@ -244,21 +255,34 @@ class DeviceStack:
             ]
         m = len(shifts)
         self.motion[:m, :, :2] = shifts
+        # Round the last block up to 16 rows. Its last interpolation also
+        # reads the row below it. Leave partial or masked fields on weighted.
+        paired = (
+            reduce
+            and self.can_pair
+            and margin >= 16
+            and shifts[:, :, 1].min() >= -margin
+            and shifts[:, :, 1].max() < margin - (-height % 16)
+        )
         with objc.autorelease_pool():
             cmd = self.queue.commandBuffer()
             for index, (pipe, buffers) in enumerate(stages):
+                if index == 0 and paired:
+                    pipe = _pipeline("column_pairs")
                 enc = cmd.computeCommandEncoder()
                 enc.setComputePipelineState_(pipe)
                 for i, buf in enumerate(buffers):
                     enc.setBuffer_offset_atIndex_(buf, 0, i)
                 if index == 0:
-                    grid, group = (m, self.work_cols, self.work_rows), (1, 32, 8)
+                    x, y = (2, 16) if paired else self.block
+                    grid = (m, (width + x - 1) // x, (height + y - 1) // y)
+                    group = (3, 32, 1) if reduce and m >= 3 else (1, 32, 8)
                 elif reduce and index == len(stages) - 1:
                     grid, group = (self.strips, m, 1), (256, 1, 1)
                 elif stats and pipe is self.noise_stages[0][0]:
                     grid, group = (m, self.w, self.h), (1, 32, 8)
                 else:
-                    grid, group = (self.w, self.h, m), (32, 8, 1)
+                    grid, group = (width, height, m), (32, 8, 1)
                 enc.dispatchThreads_threadsPerThreadgroup_(grid, group)
                 enc.endEncoding()
             cmd.commit()

@@ -24,7 +24,10 @@ kernel void accumulate(device const float *data [[buffer(0)]],
                        device float2 *out [[buffer(3)]],
                        device float *coverage [[buffer(4)]],
                        constant uint4 &d [[buffer(5)]],
+                       constant float4 &response [[buffer(6)]],
                        uint3 p [[thread_position_in_grid]]) {
+    p.y += uint(response.w) / 4;
+    p.z += uint(response.w);
     uint x = 4*p.y;
     float4 sum = 0, gain = 0, count = 0;
     for (uint i=0; i<d.z; ++i) {
@@ -59,8 +62,11 @@ kernel void weighted(device const float *data [[buffer(0)]],
                      device float2 *out [[buffer(3)]],
                      device float *coverage [[buffer(4)]],
                      constant uint4 &d [[buffer(5)]],
+                     constant float4 &response [[buffer(6)]],
                      uint3 p [[thread_position_in_grid]]) {
     // Adjacent output rows share the middle interpolation.
+    p.y += uint(response.w);
+    p.z += uint(response.w) / 2;
     uint y = 2*p.z;
     float2 top = 0, bottom = 0, count = 0;
     for (uint i=0; i<d.z; ++i) {
@@ -102,6 +108,66 @@ kernel void weighted(device const float *data [[buffer(0)]],
     }
 }
 
+// In an unmasked search with complete vertical support, every row in a
+// column has the same normalization. Reuse the middle column of each
+// three-pixel load and the last row of each interpolation. The host checks
+// vertical bounds for the full 2 x 16 block including the extra input row.
+kernel void column_pairs(device const float *data [[buffer(0)]],
+                     device const uchar *valid [[buffer(1)]],
+                     constant float4 *motion [[buffer(2)]],
+                     device float2 *out [[buffer(3)]],
+                     device float *coverage [[buffer(4)]],
+                     constant uint4 &d [[buffer(5)]],
+                     constant float4 &response [[buffer(6)]],
+                     uint3 p [[thread_position_in_grid]]) {
+    constexpr uint H=16, W=2;
+    uint x = p.y*W+uint(response.w), y = p.z*H+uint(response.w);
+    float2 sum[H]={};
+    float2 gain=0, count=0;
+    for (uint i=0; i<d.z; ++i) {
+        float4 m=motion[p.x*d.z+i];
+        float2 lo=floor(m.xy), f=m.xy-lo;
+        int2 q = int2(x,y)+int2(lo);
+        if (uint(q.x)<d.x-W) {
+            uint j=(i*d.y+q.y)*d.x+q.x;
+            float2 last=0;
+            #pragma unroll
+            for (uint r=0;r<=H;r++) {
+                float3 v = *((device const packed_float3 *)(data+j));
+                float2 cur = mix(v.xy,v.yz,f.x);
+                if (r) sum[r-1] += m.z*mix(last,cur,f.y);
+                last=cur;
+                j+=d.x;
+            }
+            gain+=m.z;
+            count+=1;
+        } else if (q.x>=-int(W) && q.x<int(d.x)) {
+            #pragma unroll
+            for (uint c=0;c<W;c++) {
+                float2 prev = row(data,valid,q.x+int(c),q.y,f.x,i,d);
+                gain[c] += m.z*prev.y;
+                count[c] += prev.y;
+                #pragma unroll
+                for (uint r=0;r<H;r++) {
+                    float2 cur = row(data,valid,q.x+int(c),q.y+int(r)+1,f.x,i,d);
+                    sum[r][c] += m.z*mix(prev.x,cur.x,f.y);
+                    prev=cur;
+                }
+            }
+        }
+    }
+    uint k=(p.x*d.y+y)*d.x+x;
+    #pragma unroll
+    for(uint r=0;r<H;r++) {
+        #pragma unroll
+        for(uint c=0;c<W;c++) {
+            uint j=k+r*d.x+c;
+            out[j]=float2(sum[r][c],gain[c]);
+            coverage[j]=count[c]/float(d.z);
+        }
+    }
+}
+
 // Convolve signal and support together. The final ratio preserves flat fields
 // even at a truncated image boundary or beside a hole in the mask.
 kernel void smooth(device const float2 *src [[buffer(0)]],
@@ -112,10 +178,14 @@ kernel void smooth(device const float2 *src [[buffer(0)]],
                    device float *coverage [[buffer(5)]],
                    constant float4 &response [[buffer(6)]],
                    uint3 p [[thread_position_in_grid]]) {
+    // Each pass reads only the initialized rectangle. Its outer halo is
+    // discarded before peak selection. For full maps the inset is zero.
+    uint inset = uint(response.w);
+    uint x = axis.x ? p.x : p.y;
+    uint n = (axis.x ? d.x : d.y) - 2*inset;
+    p.xy += inset;
     uint k = (p.z*d.y+p.y)*d.x+p.x;
     uint step = axis.x ? 1 : d.x;
-    uint x = axis.x ? p.x : p.y;
-    uint n = axis.x ? d.x : d.y;
     float2 sum = src[k]*g[0];
     if (axis.y==4 && x>=4 && x+4<n) {
         #pragma unroll
