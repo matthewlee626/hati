@@ -101,6 +101,26 @@ Here rates are pixels/hour. For the CLI, use `--velocities rates.csv` with one n
 - `statistics(trials)` returns `mean`, `variance`, `coverage` and a derived `snr` equal to the mean divided by its standard deviation. Rejected estimates are NaN. Supply input noise variance in squared image units, broadcastable to the cube, or the model assumes unit variance. For per-frame values use shape `(frames, 1, 1)`. Variances do not set the weights.
 - Variance propagation uses the selected backend. Metal accumulates each sample’s variance and its covariance with horizontal, vertical and diagonal neighbors. Two Gaussian passes combine them and divide by squared support. This accounts for detector pixels reused during interpolation. The CPU reference combines each pixel’s coefficients before squaring. Preexisting pixel correlations, background errors and the number of searched trials are outside this noise model. A peak SNR alone gives no search-wide false-alarm probability.
 
+## Test recovery on your own background
+
+Plant a source in a copy of registered frames using pixel coordinates. Keep its motion fixed in advance. This example uses an arbitrary total of 30 image counts per exposure. Replace it with a flux on your images’ scale.
+
+```python
+import numpy as np
+from hati import linear_offsets, shift_and_stack
+from hati.simulation import inject_source
+
+cube = np.load("registered.npy")
+path = linear_offsets(np.arange(len(cube)), (1.2, -0.7))
+trial = inject_source(cube, path, flux=30, sigma=1.1, trail=(0.8, -0.4))
+baseline = shift_and_stack(cube, path)
+recovered = shift_and_stack(trial, path)
+```
+
+The source center is `xy + path[i]` in frame `i`. The default `xy` is the central pixel. The circular Gaussian is integrated over pixel boundaries. Set `sigma` in pixels to the measured FWHM divided by 2.355. Both sigma and total flux accept one value per frame. Optional `trail` gives the displacement **during** each exposure in pixels, either one vector or a vector per frame. The model assumes constant speed during an exposure. Light outside the image or on masked pixels is lost.
+
+For a recovery study, repeat the real search at different fluxes and empty positions. Record misses as well as recoveries and run the same procedure on unmodified data. Inject before subtracting a temporal median if that step is part of the test. This model adds only expected signal. It omits source shot noise, detector effects and changes in the PSF across the field. Planting on the registered grid bypasses any losses from registration.
+
 ## Controls and limits
 
 `mask=True` excludes a pixel. Masks broadcast to the cube and combine with NumPy masked arrays, nonfinite data and invalid or nonpositive variance. Missing interpolation taps contribute zero signal and zero weight. Coverage is the fraction of valid interpolation support across frames **before** smoothing, independent of frame weights. It must be positive and at least `min_coverage` (default 0.65).
