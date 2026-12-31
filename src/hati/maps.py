@@ -57,10 +57,15 @@ def velocity_map(
     w = np.ones(n) if weights is None else _numbers(weights, "weights")
     if w.shape != (n,) or np.any(w <= 0):
         raise ValueError("Expected one positive inverse variance per frame")
+    # Uniform inverse variance cancels from flux and coverage. Count valid
+    # frames exactly and restore the noise units on the final score.
+    scale = w[0] if np.all(w == w[0]) else 1.0
+    if scale != 1.0:
+        w = np.ones(n)
     valid = ~np.ma.getmaskarray(data) & np.isfinite(data.data)
     weight = np.where(valid, w.astype("f4")[:, None, None], 0.0)
     signal = np.multiply(data.data, weight, where=valid, out=np.zeros_like(weight))
-    return search_map(
+    result = search_map(
         signal,
         weight,
         paths,
@@ -69,6 +74,9 @@ def velocity_map(
         min_coverage=min_coverage,
         backend=backend,
     )
+    if scale != 1.0:
+        np.multiply(result.snr, np.sqrt(scale), out=result.snr)
+    return result
 
 
 def search_map(

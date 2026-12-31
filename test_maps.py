@@ -77,3 +77,15 @@ def test_validation():
             search_map(a, bad, np.zeros((1, 2, 2)), full_weight=1)
     with pytest.raises(ValueError):
         velocity_map(a, [[1, 2]], times=[1, 1])
+
+
+@pytest.mark.parametrize("weight", [0.1, 1.0, 3.4])
+def test_uniform_weights_count_frames_and_preserve_units(backend, weight):
+    data = np.full((20, 1, 3), 2.0, dtype="f4")
+    for x, count in enumerate((7, 8, 9)):
+        data[count:, 0, x] = np.nan
+    result = velocity_map(data, [[0, 0]], weights=np.full(20, weight), backend=backend)
+    np.testing.assert_array_equal(result.index, [[-1, -1, 0]])
+    assert result.coverage[0, 2] == pytest.approx(9 / 20)
+    assert result.flux[0, 2] == pytest.approx(2)
+    assert result.snr[0, 2] == pytest.approx(2 * np.sqrt(9 * weight))
